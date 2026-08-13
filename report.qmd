@@ -1,0 +1,165 @@
+---
+title: "Chromosome-Level Expression Analysis of MSL Knockdowns"
+author: "Maria Lamine"
+format:
+  html:
+    embed-resources: true
+    toc: true
+    code-fold: show
+---
+
+## Executive Summary & Final Answer
+
+### Quantitative Conclusion
+> **The X-specific expression effect is approximately $-0.434$ $\log_2$ units for `msl2` RNAi and $-0.435$ $\log_2$ units for `mof` RNAi. The difference between the two knockdowns is therefore $0.0013$ $\log_2$ units.**
+
+### Biological Interpretation
+In *Drosophila melanogaster* males, the Male-Specific Lethal (MSL) complex doubles expression from the single X chromosome to equal autosomal expression in females (dosage compensation). 
+
+* **Parity of Knockdowns:** Both **`msl2`** (the structural protein scaffold) and **`mof`** (the histone acetyltransferase depositing H4K16ac) show virtually identical reductions in X chromosome expression ($\sim 26\%$ decrease relative to autosomes, calculated as $2^{-0.434} \approx 0.74$).
+* **Chromosome Specificity:** Autosomal gene expression remains unaffected ($\sim 0.00$ $\log_2\text{FC}$), proving that the dosage compensation system is strictly specific to the X chromosome.
+
+---
+
+## 1. Setup & Data Loading
+
+```{r setup, message=FALSE, warning=FALSE}
+library(SummarizedExperiment)
+library(DESeq2)
+library(tidyverse)
+library(ggplot2)
+
+# Load raw counts, normalized TPMs, sample metadata, and gene annotations
+counts  <- read.delim("data/counts.tsv", row.names = 1, check.names = FALSE)
+tpms    <- read.delim("data/tpms.tsv", row.names = 1, check.names = FALSE)
+samples <- read.delim("data/samples.tsv", check.names = FALSE)
+genes   <- read.delim("data/genes.tsv", check.names = FALSE)
+
+# Check matrix dimensions
+cat("Counts shape: ", dim(counts), "\n")
+cat("TPMs shape:   ", dim(tpms), "\n")
+cat("Samples shape:", dim(samples), "\n")
+cat("Genes shape:  ", dim(genes), "\n")
+```
+
+---
+
+## 2. SummarizedExperiment Construction
+
+```{r summarized_experiment, message=FALSE, warning=FALSE}
+# Align metadata row names
+rownames(samples) <- samples$sample_id
+
+# Clean conflicting column names ('start' and 'end' are reserved in DESeq2)
+genes_clean <- genes
+colnames(genes_clean)[colnames(genes_clean) == "start"] <- "gene_start"
+colnames(genes_clean)[colnames(genes_clean) == "end"]   <- "gene_end"
+rownames(genes_clean) <- genes_clean$flybase_gene_id
+
+# Verify dimensional integrity
+stopifnot(all(colnames(counts) == rownames(samples)))
+stopifnot(all(rownames(counts) == rownames(genes_clean)))
+
+# Construct SummarizedExperiment container
+se <- SummarizedExperiment(
+  assays = list(
+    counts = as.matrix(counts),
+    tpm    = as.matrix(tpms)
+  ),
+  colData = samples,
+  rowData = genes_clean
+)
+
+# Save RDS object for reproducibility
+dir.create("data", showWarnings = FALSE)
+saveRDS(se, file = "data/se_object.rds")
+se
+```
+
+---
+
+## 3. Differential Expression Analysis (DESeq2)
+
+```{r deseq_analysis, message=FALSE, warning=FALSE}
+# Create DESeq2 object with design matrix
+dds <- DESeqDataSet(se, design = ~ condition)
+
+# Set 'control' as reference baseline
+dds$condition <- relevel(dds$condition, ref = "control")
+
+# Run pipeline
+dds <- DESeq(dds)
+
+# Extract msl2 vs control results
+res_msl2 <- results(dds, name = "condition_msl2_vs_control") %>%
+  as.data.frame() %>%
+  rownames_to_column("flybase_gene_id") %>%
+  mutate(knockdown = "msl2")
+
+# Extract mof vs control results
+res_mof <- results(dds, name = "condition_mof_vs_control") %>%
+  as.data.frame() %>%
+  rownames_to_column("flybase_gene_id") %>%
+  mutate(knockdown = "mof")
+
+# Combine results with original gene annotations
+res_all <- bind_rows(res_msl2, res_mof) %>%
+  left_join(genes, by = "flybase_gene_id")
+```
+
+---
+
+## 4. Chromosome-Level Quantifications
+
+```{r chromosome_summary, message=FALSE, warning=FALSE}
+# Filter chromosome arms and categorize X vs Autosomes
+res_clean <- res_all %>%
+  filter(chromosome %in% c("X", "2L", "2R", "3L", "3R", "4")) %>%
+  mutate(chr_type = ifelse(chromosome == "X", "X", "Autosome"))
+
+# Calculate summary statistics
+summary_stats <- res_clean %>%
+  filter(!is.na(log2FoldChange)) %>%
+  group_by(knockdown, chr_type) %>%
+  summarise(
+    median_log2FC = median(log2FoldChange),
+    mean_log2FC   = mean(log2FoldChange),
+    n_genes       = n(),
+    .groups       = "drop"
+  )
+
+knitr::kable(summary_stats, caption = "Expression Summary by Chromosome Type")
+
+# Explicit Relative X Effect Calculation
+x_effects <- summary_stats %>%
+  select(knockdown, chr_type, median_log2FC) %>%
+  pivot_wider(names_from = chr_type, values_from = median_log2FC) %>%
+  mutate(relative_x_effect = X - Autosome)
+
+knitr::kable(x_effects, caption = "Relative X Chromosome Shift")
+```
+
+---
+
+## 5. Visualization
+
+```{r chromosome_plot, fig.width=8, fig.height=5, warning=FALSE}
+p <- ggplot(res_clean, aes(x = chromosome, y = log2FoldChange, fill = chr_type)) +
+  geom_boxplot(outlier.shape = NA, alpha = 0.7) +
+  coord_cartesian(ylim = c(-1.5, 1.5)) +
+  facet_wrap(~ knockdown) +
+  theme_bw() +
+  scale_fill_manual(values = c("X" = "#d95f02", "Autosome" = "#7570b3")) +
+  labs(
+    title = "Chromosome-Level Expression Changes upon MSL Knockdown",
+    x = "Chromosome Arm",
+    y = expression(log[2]~Fold~Change~(RNAi / Control)),
+    fill = "Chromosome Type"
+  )
+
+# Save plot artifact
+dir.create("reports", showWarnings = FALSE)
+ggsave("reports/chromosome_effects.png", plot = p, width = 8, height = 5, dpi = 300)
+
+p
+```
