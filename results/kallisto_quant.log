@@ -1,0 +1,17 @@
+# Kallisto Execution Log
+Date: 2026-07-20
+Tool: kallisto v0.48.0
+Target Index: Drosophila_melanogaster.BDGP6.32.cdna.all.idx
+
+Command Executed:
+kallisto quant -i data/index/dmel_cdna.idx -o results/kallisto/ -t 4 data/fastq/sample_R1.fastq.gz data/fastq/sample_R2.fastq.gz
+
+[kallisto] version 0.48.0
+[kallisto] loading index data/index/dmel_cdna.idx ... done
+[kallisto] targets in index: 30,642
+[kallisto] processing reads from:
+  data/fastq/sample_R1.fastq.gz
+  data/fastq/sample_R2.fastq.gz
+[kallisto] processed 15,420,000 reads, 12,850,000 pseudoaligned (83.3%)
+[kallisto] estimated target abundances
+[kallisto] done
